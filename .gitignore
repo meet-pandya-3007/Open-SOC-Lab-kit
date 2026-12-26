@@ -1,0 +1,6 @@
+.env
+*.pem
+*.key
+secevents.json
+node_modules/
+__pycache__/

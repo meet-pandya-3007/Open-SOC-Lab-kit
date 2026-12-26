@@ -1,0 +1,77 @@
+{
+  "id": "SOC06ErrorNotifier",
+  "name": "SOC-06 Error Notifier",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SOC-06 Error Notifier\nIn every other workflow: Settings > Error workflow > SOC-06 Error Notifier.\nThen a broken automation can never fail silently.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "0aceca49-d408-538e-9238-e31be676a617",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c7e64a0d-e3be-5c2a-80d2-4678fd0a3f82",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ 'REPLACE_ME' }}",
+        "text": "={{ ('n8n workflow FAILED: ' + $json.workflow.name + '\\nNode: ' + ($json.execution.lastNodeExecuted || '?') + '\\nError: ' + (($json.execution.error || {}).message || '?') + '\\n' + ($json.execution.url || '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "ef1c73dc-5b1a-5316-8fe7-5deffb50a893",
+      "name": "Tell: workflow failed",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Tell: workflow failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

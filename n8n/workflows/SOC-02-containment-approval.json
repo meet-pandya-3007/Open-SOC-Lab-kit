@@ -1,0 +1,581 @@
+{
+  "id": "SOC02Containment",
+  "name": "SOC-02 Containment Approval",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SOC-02 Containment Approval\nReceives containment requests (from SOC-01 or by hand),\nchecks them, asks a human on Telegram, then acts.\n\n**Starts in dry_run mode** (see Validate). Nothing changes until you set dry_run to false.\nApproval links open your n8n URL, so your phone must reach n8n (for example over Tailscale).",
+        "width": 520,
+        "height": 300
+      },
+      "id": "be657407-8aa6-51ec-8e17-4c4af4ba6f91",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "soc-response",
+        "responseMode": "onReceived",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "61dbdd4a-ba85-5ef9-bc93-2ed54e1087af",
+      "name": "Containment request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "SOC webhook secret"
+        }
+      },
+      "webhookId": "89a93270-de0d-5584-949b-901c1ec81cd3"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SOC-02 / CONFIG + Validate\n// Every containment request passes these checks BEFORE a human is even asked.\nconst CONFIG = {\n  dry_run: true,                   // start in dry-run: nothing changes until you set this to false\n  allowlist_cidrs: ['127.0.0.0/8', '192.168.56.1/32', '192.168.56.10/32', '192.168.56.20/32'],\n  wazuh_api_url: 'https://192.168.56.10:55000',\n  ar_command: '!firewall-drop',    // built-in Wazuh active response (iptables on Linux agents)\n  default_agent_ids: [],           // agents that should block the IP if the request names none, e.g. ['003']\n  app_admin_url: '',               // your SaaS internal security endpoint; '' disables lock_user/revoke_sessions\n  telegram_chat_id: 'REPLACE_ME',\n  approval_minutes: 30,\n};\n\nfunction ipToInt(ip) {\n  const p = String(ip).split('.');\n  if (p.length !== 4 || p.some(x => !/^\\d{1,3}$/.test(x) || Number(x) > 255)) return null;\n  return p.reduce((n, x) => n * 256 + Number(x), 0);\n}\nfunction inCidr(ip, cidr) {\n  const [base, bits = '32'] = String(cidr).split('/');\n  const x = ipToInt(ip), y = ipToInt(base), n = Number(bits);\n  if (x === null || y === null || !(n >= 0 && n <= 32)) return false;\n  const size = 2 ** (32 - n);\n  return Math.floor(x / size) === Math.floor(y / size);\n}\n\nconst req = $input.first().json.body || {};\nconst action = String(req.action || '');\nconst target = String(req.target || '').trim();\nconst why = [];\nif (!['block_ip', 'lock_user', 'revoke_sessions'].includes(action)) why.push('unknown action \"' + action + '\"');\nif (action === 'block_ip') {\n  if (ipToInt(target) === null) why.push('target is not an IPv4 address');\n  else if (CONFIG.allowlist_cidrs.some(c => inCidr(target, c))) why.push('target is on the allowlist');\n} else if (action) {\n  if (!CONFIG.app_admin_url) why.push('app_admin_url is not configured');\n  if (!/^[\\w.@-]{1,128}$/.test(target)) why.push('user id has unexpected characters');\n}\n// Agent 000 is the Wazuh manager itself: never firewall it from here.\nconst agents = (req.agent_id ? [String(req.agent_id)] : CONFIG.default_agent_ids)\n  .filter(id => /^\\d{3,}$/.test(id) && id !== '000');\nif (action === 'block_ip' && !agents.length) why.push('no Wazuh agent to run the block on');\n\nconst approval_text = [\n  'Containment request',\n  'Action: ' + action + '  Target: ' + target,\n  'Priority: ' + (req.priority || 'n/a') + '  Score: ' + (req.score ?? 'n/a'),\n  'Reason: ' + String(req.reason || '').slice(0, 200),\n  'Summary: ' + String(req.summary || '').slice(0, 600),\n  'Requested by: ' + (req.requested_by || 'unknown'),\n  CONFIG.dry_run ? 'Mode: DRY RUN (nothing will change)' : 'Mode: LIVE',\n  'This request expires in ' + CONFIG.approval_minutes + ' minutes.',\n// n8n sends approval messages as Telegram Markdown: one bare \"_\" (block_ip) makes Telegram reject the message.\n].join('\\n').replace(/[_*`[]/g, '\\\\$&');\n\nreturn [{ json: { cfg: CONFIG, req, action, target, agents, valid: why.length === 0, why, approval_text } }];\n"
+      },
+      "id": "bfc41dc8-9946-5de8-80d6-845703ac7560",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0a68e278-8804-5fd4-9e47-0600925146a5",
+              "leftValue": "={{ $json.valid === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b7bdfdf0-3a59-5f11-9807-e3fba9fccf7d",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Validate').first().json.cfg.telegram_chat_id }}",
+        "text": "={{ 'Containment request rejected by checks: ' + $('Validate').first().json.why.join('; ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "c9033256-2ea7-5520-a8a8-11edb6a88ac6",
+      "name": "Tell: rejected",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        500
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Validate').first().json.cfg.telegram_chat_id }}",
+        "message": "={{ $('Validate').first().json.approval_text }}",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve",
+            "disapproveLabel": "Reject"
+          }
+        },
+        "options": {
+          "appendAttribution": false,
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": "={{ $('Validate').first().json.cfg.approval_minutes }}",
+              "resumeUnit": "minutes"
+            }
+          }
+        }
+      },
+      "id": "ed5486df-d170-57b8-8f14-dcb6beb2f0c0",
+      "name": "Ask approval",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        280
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "34cc494b-1800-547f-837a-2190e4664015",
+              "leftValue": "={{ !!($json.data && $json.data.approved === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1e4f0377-5c11-5293-a5d4-1db2b32377e8",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Validate').first().json.cfg.telegram_chat_id }}",
+        "text": "={{ 'Not approved (rejected or timed out). No action taken on ' + $('Validate').first().json.target }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d738a10a-26f5-5154-ac5c-056decef0d3d",
+      "name": "Tell: declined",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        480
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "43125015-38b4-5d1f-bcfb-6f5db3f7217e",
+              "leftValue": "={{ $('Validate').first().json.cfg.dry_run === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "73bb59ed-0686-538e-8889-d543640e6325",
+      "name": "Dry run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Validate').first().json.cfg.telegram_chat_id }}",
+        "text": "={{ 'DRY RUN: approved, would run ' + $('Validate').first().json.action + ' on ' + $('Validate').first().json.target + '. Set dry_run to false in Validate to act.' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b5916501-fc32-5618-b2a4-e391c30228e7",
+      "name": "Tell: dry run",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "becbec9e-7134-54bf-abc6-e22b2577b8db",
+              "leftValue": "={{ $('Validate').first().json.action === 'block_ip' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "52e98ce2-439c-5950-9c66-acda0cbf442a",
+      "name": "Block IP?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validate').first().json.cfg.wazuh_api_url }}/security/user/authenticate",
+        "options": {
+          "timeout": 15000,
+          "allowUnauthorizedCerts": true
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      },
+      "id": "4521f830-bf04-5b4c-a3cf-d35b5684ef87",
+      "name": "Wazuh API login",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        220
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": null,
+          "name": "Wazuh API (n8n user)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Validate').first().json.cfg.wazuh_api_url }}/active-response",
+        "options": {
+          "timeout": 15000,
+          "allowUnauthorizedCerts": true
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "agents_list",
+              "value": "={{ $('Validate').first().json.agents.join(',') }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.data.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ command: $('Validate').first().json.cfg.ar_command, alert: { data: { srcip: $('Validate').first().json.target } } }) }}"
+      },
+      "id": "6ef2aa26-ee5c-5f2d-af9e-f550eea4d30b",
+      "name": "Run active response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validate').first().json.cfg.app_admin_url }}",
+        "options": {
+          "timeout": 15000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ action: $('Validate').first().json.action, user_id: $('Validate').first().json.target, reason: $('Validate').first().json.req.reason, alert_id: $('Validate').first().json.req.alert_id }) }}"
+      },
+      "id": "be58965c-14d1-5997-89f8-a1eaa593fd90",
+      "name": "App action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        420
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "SaaS admin API token"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Validate').first().json.cfg.telegram_chat_id }}",
+        "text": "={{ ($json.error ? 'FAILED: ' : 'Done: ') + $('Validate').first().json.action + ' ' + $('Validate').first().json.target + '\\n' + JSON.stringify($json.error ? ($json.error.message ?? $json) : ($json.data ?? $json)).slice(0, 500).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "98d399dd-7ff1-5362-b988-b0a019782b25",
+      "name": "Tell: result",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        320
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Containment request": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Ask approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell: rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask approval": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Dry run?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tell: declined",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dry run?": {
+      "main": [
+        [
+          {
+            "node": "Tell: dry run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Block IP?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Block IP?": {
+      "main": [
+        [
+          {
+            "node": "Wazuh API login",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "App action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wazuh API login": {
+      "main": [
+        [
+          {
+            "node": "Run active response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run active response": {
+      "main": [
+        [
+          {
+            "node": "Tell: result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "App action": {
+      "main": [
+        [
+          {
+            "node": "Tell: result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

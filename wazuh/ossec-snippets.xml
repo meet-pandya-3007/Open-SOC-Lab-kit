@@ -1,0 +1,61 @@
+<!--
+  Copy the blocks you need into the right ossec.conf, then restart the service.
+  ossec.conf may contain several <ossec_config> blocks, so you can paste each block as it is.
+-->
+
+<!-- ================= MANAGER: /var/ossec/etc/ossec.conf ================= -->
+
+<!-- 1. Send alerts of level 7+ to n8n (SOC-01). api_key is your webhook secret. -->
+<ossec_config>
+  <integration>
+    <name>custom-n8n.py</name>
+    <hook_url>http://192.168.56.20:5678/webhook/wazuh-alert</hook_url>
+    <api_key>REPLACE_WITH_A_LONG_RANDOM_SECRET</api_key>
+    <level>7</level>
+    <alert_format>json</alert_format>
+  </integration>
+</ossec_config>
+
+<!-- 2. Declare the threat-intel list. Put the <list> line INSIDE your existing <ruleset> block
+        (next to the other <list> lines), not in a new one. -->
+<!--
+  <ruleset>
+    ...
+    <list>etc/lists/threatfox-ips</list>
+  </ruleset>
+-->
+
+<!-- ================= AGENT on the app server: /var/ossec/etc/ossec.conf ================= -->
+<ossec_config>
+  <!-- SaaS security events written by the app or by rsyslog (one JSON object per line) -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/saas/secevents.json</location>
+  </localfile>
+  <!-- Nginx reverse proxy -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/nginx/access.log</location>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/nginx/error.log</location>
+  </localfile>
+  <!-- Suricata IDS alerts -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/suricata/eve.json</location>
+  </localfile>
+</ossec_config>
+
+<!-- ================= AGENT on Windows: C:\Program Files (x86)\ossec-agent\ossec.conf ================= -->
+<ossec_config>
+  <localfile>
+    <location>Microsoft-Windows-Sysmon/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+  <localfile>
+    <location>Microsoft-Windows-PowerShell/Operational</location>
+    <log_format>eventchannel</log_format>
+  </localfile>
+</ossec_config>

@@ -1,0 +1,27 @@
+{
+  "timestamp": "2026-12-12T05:00:00.000+0530",
+  "rule": {
+    "level": 3,
+    "description": "PAM: Login session opened.",
+    "id": "5501",
+    "groups": [
+      "pam",
+      "syslog",
+      "authentication_success"
+    ]
+  },
+  "agent": {
+    "id": "003",
+    "name": "app-server",
+    "ip": "192.168.56.30"
+  },
+  "manager": {
+    "name": "wazuh"
+  },
+  "id": "1765495800.77",
+  "full_log": "Dec 12 05:00:00 app-server sshd[3001]: pam_unix(sshd:session): session opened for user deploy",
+  "data": {
+    "dstuser": "deploy"
+  },
+  "location": "/var/log/auth.log"
+}

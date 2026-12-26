@@ -1,0 +1,241 @@
+{
+  "id": "SOC04DailyReport",
+  "name": "SOC-04 Daily SOC Report",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SOC-04 Daily SOC Report\nEvery morning: counts from the Wazuh indexer plus a short AI-drafted note.\nRead the numbers yourself; the AI note is a draft, not a verdict.",
+        "width": 520,
+        "height": 220
+      },
+      "id": "38a878af-135f-5686-9f41-4dc814f8ac54",
+      "name": "Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "36cca9a7-7b23-5ca7-8507-61cbb82d1960",
+      "name": "Every day 09:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// SOC-04 / CONFIG: daily shift report built from the Wazuh indexer\nconst CONFIG = {\n  org_name: 'Your Company',\n  indexer_url: 'https://192.168.56.10:9200',\n  llm_provider: 'ollama',\n  llm_url: 'http://ollama:11434/api/chat',\n  llm_model: 'qwen3:8b',\n  telegram_chat_id: 'REPLACE_ME',\n};\nconst stats_query = {\n  size: 0,\n  query: { range: { timestamp: { gte: 'now-24h' } } },\n  aggs: {\n    levels: { range: { field: 'rule.level', ranges: [\n      { key: 'low (0-6)', to: 7 }, { key: 'medium (7-11)', from: 7, to: 12 }, { key: 'high (12+)', from: 12 }] } },\n    top_rules: { terms: { field: 'rule.description', size: 10 } },\n    top_agents: { terms: { field: 'agent.name', size: 5 } },\n    top_srcip: { terms: { field: 'data.srcip', size: 10 } },\n    high_alerts: { filter: { range: { 'rule.level': { gte: 12 } } }, aggs: { latest: { top_hits: { size: 10,\n      sort: [{ timestamp: { order: 'desc' } }], _source: ['timestamp', 'rule.description', 'rule.level', 'agent.name', 'data.srcip'] } } } },\n  },\n};\nreturn [{ json: { cfg: CONFIG, stats_query } }];\n"
+      },
+      "id": "1738b63d-8c58-5475-8f29-42fe478e0d7b",
+      "name": "CONFIG",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.cfg.indexer_url }}/wazuh-alerts-*/_search",
+        "options": {
+          "timeout": 60000,
+          "allowUnauthorizedCerts": true
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.stats_query) }}"
+      },
+      "id": "c89b1eec-c4ae-5dc7-a852-35d65efa84e4",
+      "name": "Indexer stats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": null,
+          "name": "Wazuh indexer"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SOC-04 / Format & prompt\nconst { cfg } = $('CONFIG').first().json;\nconst r = $input.first().json || {};\nconst ag = r.aggregations || {};\nconst buckets = k => ((ag[k] || {}).buckets || []);\nconst total = ((r.hits || {}).total || {}).value ?? 0;\nconst levels = buckets('levels').map(b => b.key + ': ' + b.doc_count);\nconst rules = buckets('top_rules').map(b => b.doc_count + ' x ' + b.key);\nconst agents = buckets('top_agents').map(b => b.key + ' (' + b.doc_count + ')');\nconst ips = buckets('top_srcip').map(b => b.key + ' (' + b.doc_count + ')');\nconst high = (((ag.high_alerts || {}).latest || {}).hits || {}).hits || [];\nconst highLines = high.map(h => h._source || {}).map(s => (s.timestamp || '').slice(0, 16) + ' L' + (s.rule || {}).level + ' ' +\n  (s.rule || {}).description + ' @' + (s.agent || {}).name + ((s.data || {}).srcip ? ' from ' + s.data.srcip : ''));\nconst metrics = [\n  'Alerts in the last 24h: ' + total + (r.error ? ' (indexer query failed: check the Indexer stats node)' : ''),\n  'By level: ' + (levels.join(' | ') || 'n/a'),\n  'Top rules: ' + (rules.slice(0, 5).join('; ') || 'n/a'),\n  'Busiest agents: ' + (agents.join(', ') || 'n/a'),\n  'Top source IPs: ' + (ips.slice(0, 5).join(', ') || 'n/a'),\n  'Latest high alerts:', ...(highLines.length ? highLines : ['none']),\n].join('\\n');\n\nconst messages = [\n  { role: 'system', content: 'You write a short daily SOC shift report for ' + cfg.org_name + '. Use only the numbers given. ' +\n    'Plain English, at most 120 words: what stood out, what looks like noise to tune, what the next shift should check first. No markdown headings.' },\n  { role: 'user', content: metrics },\n];\nconst llm_body = cfg.llm_provider === 'ollama'\n  ? { model: cfg.llm_model, stream: false, options: { temperature: 0.2, num_ctx: 8192 }, messages }\n  : { model: cfg.llm_model, temperature: 0.2, messages };\nreturn [{ json: { cfg, metrics, llm_body } }];\n"
+      },
+      "id": "2e2b808d-2e7c-5dbb-aee3-9e76fd9ac9e0",
+      "name": "Format & prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.cfg.llm_url }}",
+        "options": {
+          "timeout": 180000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llm_body) }}"
+      },
+      "id": "79ba0f01-e5f9-5fff-a0d7-f091baa5284a",
+      "name": "AI summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "LLM API key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SOC-04 / Finish report\nconst { cfg, metrics } = $('Format & prompt').first().json;\nconst r = $input.first().json || {};\nlet note = String((r.message || {}).content ?? (((r.choices || [])[0] || {}).message || {}).content ?? '');\nnote = note.replace(/<think>[\\s\\S]*?<\\/think>/g, '').trim() || '(AI summary unavailable today)';\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst day = new Date().toISOString().slice(0, 10);\nreturn [{ json: { cfg, tg_text: ('<b>Daily SOC report ' + day + '</b>\\n\\n' + esc(metrics) + '\\n\\n<b>Analyst note (AI draft)</b>\\n' + esc(note)).slice(0, 3900) } }];\n"
+      },
+      "id": "c082d4d0-d0f0-5662-84cf-d65cc91d1ee4",
+      "name": "Finish report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.cfg.telegram_chat_id }}",
+        "text": "={{ $json.tg_text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a72b3a26-7306-56b4-8aae-605b6cc7fbea",
+      "name": "Send report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": null,
+          "name": "Telegram SOC bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every day 09:30": {
+      "main": [
+        [
+          {
+            "node": "CONFIG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONFIG": {
+      "main": [
+        [
+          {
+            "node": "Indexer stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Indexer stats": {
+      "main": [
+        [
+          {
+            "node": "Format & prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format & prompt": {
+      "main": [
+        [
+          {
+            "node": "AI summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI summary": {
+      "main": [
+        [
+          {
+            "node": "Finish report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish report": {
+      "main": [
+        [
+          {
+            "node": "Send report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "tags": []
+}

@@ -1,0 +1,2 @@
+# Linux hosts run these files: a CRLF checkout on Windows would break the shebang lines.
+* text=auto eol=lf

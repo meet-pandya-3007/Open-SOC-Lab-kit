@@ -1,0 +1,46 @@
+{
+  "timestamp": "2026-12-12T04:00:00.000+0530",
+  "rule": {
+    "level": 7,
+    "description": "SQL injection attempt.",
+    "id": "31103",
+    "firedtimes": 1,
+    "groups": [
+      "web",
+      "accesslog",
+      "attack",
+      "sql_injection"
+    ],
+    "mitre": {
+      "id": [
+        "T1190"
+      ],
+      "tactic": [
+        "Initial Access"
+      ],
+      "technique": [
+        "Exploit Public-Facing Application"
+      ]
+    }
+  },
+  "agent": {
+    "id": "003",
+    "name": "app-server",
+    "ip": "192.168.56.30"
+  },
+  "manager": {
+    "name": "wazuh"
+  },
+  "id": "1765492200.1201",
+  "full_log": "198.51.100.77 - - [12/Dec/2026:04:00:00 +0530] \"GET /api/clients?id=1%27%20OR%201=1-- HTTP/1.1\" 403 153 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\"",
+  "decoder": {
+    "name": "web-accesslog"
+  },
+  "data": {
+    "protocol": "GET",
+    "srcip": "198.51.100.77",
+    "id": "403",
+    "url": "/api/clients?id=1%27%20OR%201=1--"
+  },
+  "location": "/var/log/nginx/access.log"
+}

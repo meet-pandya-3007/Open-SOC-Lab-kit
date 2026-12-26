@@ -1,0 +1,55 @@
+{
+  "timestamp": "2026-12-12T03:05:00.000+0530",
+  "rule": {
+    "level": 15,
+    "description": "Mimikatz usage detected (process original file name)",
+    "id": "100200",
+    "firedtimes": 1,
+    "groups": [
+      "sysmon",
+      "windows",
+      "credential_access"
+    ],
+    "mitre": {
+      "id": [
+        "T1003"
+      ],
+      "tactic": [
+        "Credential Access"
+      ],
+      "technique": [
+        "OS Credential Dumping"
+      ]
+    }
+  },
+  "agent": {
+    "id": "002",
+    "name": "win-lab",
+    "ip": "192.168.56.40"
+  },
+  "manager": {
+    "name": "wazuh"
+  },
+  "id": "1765488900.9912",
+  "decoder": {
+    "name": "windows_eventchannel"
+  },
+  "data": {
+    "win": {
+      "system": {
+        "eventID": "1",
+        "providerName": "Microsoft-Windows-Sysmon",
+        "computer": "WIN-LAB"
+      },
+      "eventdata": {
+        "image": "C:\\Users\\lab\\Downloads\\x64\\mimi.exe",
+        "originalFileName": "mimikatz.exe",
+        "commandLine": "mimi.exe privilege::debug sekurlsa::logonpasswords",
+        "user": "WIN-LAB\\lab",
+        "parentImage": "C:\\Windows\\System32\\cmd.exe",
+        "hashes": "SHA1=0123456789ABCDEF0123456789ABCDEF01234567,MD5=0123456789ABCDEF0123456789ABCDEF,SHA256=AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12,IMPHASH=00000000000000000000000000000000"
+      }
+    }
+  },
+  "location": "EventChannel"
+}

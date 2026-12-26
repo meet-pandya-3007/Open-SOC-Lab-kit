@@ -1,0 +1,203 @@
+<!--
+  Custom rules for the SOC lab. Copy to /var/ossec/etc/rules/local_soc_rules.xml on the Wazuh manager,
+  then: /var/ossec/bin/wazuh-logtest (to test) and systemctl restart wazuh-manager.
+  IDs 100100-100399 are in the range Wazuh reserves for user rules.
+-->
+
+<!-- ===== SaaS application security events (JSON lines from your app, field "secevent": 1) ===== -->
+<group name="saas,">
+
+  <rule id="100100" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="secevent">^1$</field>
+    <description>SaaS security event: $(event_type)</description>
+  </rule>
+
+  <rule id="100101" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.login.success$</field>
+    <description>SaaS: login success for $(user_id) from $(src_ip)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="100102" level="5">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.login.failure$</field>
+    <description>SaaS: login failure for $(user_id) from $(src_ip)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="100103" level="10">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.mfa.disabled$</field>
+    <description>SaaS: MFA turned OFF for $(user_id) from $(src_ip)</description>
+    <mitre><id>T1556</id></mitre>
+  </rule>
+
+  <rule id="100104" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.password_reset.requested$</field>
+    <description>SaaS: password reset requested for $(user_id) from $(src_ip)</description>
+  </rule>
+
+  <rule id="100105" level="10">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^admin.role.changed$</field>
+    <field name="new_role" type="pcre2">(?i)^(admin|owner)$</field>
+    <description>SaaS: $(actor_id) gave $(new_role) rights to $(user_id) in tenant $(tenant_id)</description>
+    <mitre><id>T1098</id></mitre>
+  </rule>
+
+  <rule id="100106" level="7">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.api_token.created$</field>
+    <description>SaaS: new API token created by $(user_id) from $(src_ip)</description>
+    <mitre><id>T1098.001</id></mitre>
+  </rule>
+
+  <rule id="100107" level="5">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^data.export$</field>
+    <description>SaaS: $(user_id) exported $(records) $(resource) records</description>
+  </rule>
+
+  <rule id="100108" level="12">
+    <if_sid>100107</if_sid>
+    <field name="records" type="pcre2">^(?:[2-9]\d{2}|\d{4,})$</field>
+    <description>SaaS: LARGE export, $(user_id) exported $(records) $(resource) records</description>
+    <mitre><id>T1530</id></mitre>
+  </rule>
+
+  <rule id="100109" level="5">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^authz.denied$</field>
+    <description>SaaS: access denied for $(user_id) to $(resource) $(resource_id)</description>
+  </rule>
+
+  <rule id="100110" level="10" frequency="8" timeframe="300">
+    <if_matched_sid>100102</if_matched_sid>
+    <same_field>user_id</same_field>
+    <description>SaaS: possible brute force against $(user_id) (8+ failed logins in 5 min)</description>
+    <mitre><id>T1110.001</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100111" level="12" frequency="10" timeframe="300">
+    <if_matched_sid>100102</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <different_field>user_id</different_field>
+    <description>SaaS: credential stuffing or password spray from $(src_ip) (10+ accounts in 5 min)</description>
+    <mitre><id>T1110.003</id><id>T1110.004</id></mitre>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <rule id="100112" level="13" timeframe="600">
+    <if_sid>100101</if_sid>
+    <if_matched_sid>100110</if_matched_sid>
+    <same_field>user_id</same_field>
+    <description>SaaS: login SUCCESS for $(user_id) right after a brute-force alert, possible account takeover</description>
+    <mitre><id>T1110</id><id>T1078</id></mitre>
+  </rule>
+
+  <rule id="100113" level="10" frequency="20" timeframe="300">
+    <if_matched_sid>100109</if_matched_sid>
+    <same_field>user_id</same_field>
+    <description>SaaS: $(user_id) hit 20+ access denials in 5 min, possible IDOR/BOLA probing</description>
+  </rule>
+
+  <rule id="100114" level="12">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^authz.cross_tenant$</field>
+    <description>SaaS: $(user_id) of tenant $(tenant_id) tried to read data of tenant $(target_tenant_id)</description>
+  </rule>
+
+  <rule id="100115" level="8">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^webhook.signature.invalid$</field>
+    <description>SaaS: $(provider) webhook with an INVALID signature from $(src_ip)</description>
+  </rule>
+
+  <rule id="100116" level="10" frequency="5" timeframe="600">
+    <if_matched_sid>100115</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>SaaS: repeated forged webhooks from $(src_ip), someone is probing your payment/notification endpoint</description>
+  </rule>
+
+  <rule id="100117" level="8" frequency="5" timeframe="600">
+    <if_matched_sid>100104</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>SaaS: many password reset requests from $(src_ip), possible account enumeration</description>
+    <mitre><id>T1589</id></mitre>
+  </rule>
+
+  <rule id="100118" level="9">
+    <if_sid>100101</if_sid>
+    <field name="role" type="pcre2">(?i)^(admin|owner)$</field>
+    <time>10 pm - 6 am</time>
+    <description>SaaS: $(role) login at night for $(user_id) from $(src_ip)</description>
+    <mitre><id>T1078</id></mitre>
+  </rule>
+
+  <rule id="100119" level="7">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^auth.account.locked$</field>
+    <description>SaaS: account $(user_id) locked after failed logins</description>
+  </rule>
+
+  <rule id="100121" level="3">
+    <if_sid>100100</if_sid>
+    <field name="event_type">^app.error$</field>
+    <description>SaaS: application error on $(route)</description>
+  </rule>
+
+  <rule id="100120" level="7" frequency="50" timeframe="60">
+    <if_matched_sid>100121</if_matched_sid>
+    <description>SaaS: 50+ application errors in 1 minute, outage or someone fuzzing the API</description>
+  </rule>
+
+</group>
+
+<!-- ===== Windows practice endpoint (Sysmon) ===== -->
+<group name="sysmon,windows,">
+
+  <rule id="100200" level="15">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)mimikatz\.exe</field>
+    <description>Mimikatz usage detected (process original file name)</description>
+    <mitre><id>T1003</id></mitre>
+  </rule>
+
+  <rule id="100201" level="12">
+    <if_group>sysmon</if_group>
+    <field name="win.system.eventID">^10$</field>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\\lsass\.exe$</field>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1010|1410|1438|143a|1fffff)$</field>
+    <description>Process $(win.eventdata.sourceImage) opened LSASS memory, possible credential dumping</description>
+    <mitre><id>T1003.001</id></mitre>
+  </rule>
+
+</group>
+
+<!-- ===== Threat intel: traffic from IPs on the ThreatFox list (kept fresh by n8n SOC-05) ===== -->
+<group name="threat_intel,">
+
+  <rule id="100300" level="10">
+    <if_sid>31100</if_sid>
+    <list field="srcip" lookup="address_match_key">etc/lists/threatfox-ips</list>
+    <description>Web request from an IP on the ThreatFox feed: $(srcip)</description>
+  </rule>
+
+  <rule id="100310" level="10">
+    <if_sid>86601</if_sid>
+    <field name="alert.severity">^1$</field>
+    <description>Suricata high-severity alert: $(alert.signature) from $(src_ip)</description>
+  </rule>
+
+  <rule id="100301" level="10">
+    <if_sid>100100</if_sid>
+    <list field="src_ip" lookup="address_match_key">etc/lists/threatfox-ips</list>
+    <description>SaaS event from an IP on the ThreatFox feed: $(src_ip)</description>
+  </rule>
+
+</group>
