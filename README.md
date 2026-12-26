@@ -146,3 +146,7 @@ three emails in one batch, mocked services, no real mailbox.
 Not tested against the real services: the Telegram approval step (the mock run approves automatically).
 Changed after that n8n run and covered by the offline checks only: the SOC-02 messages. The larger SOC-07 query
 has not been run against an indexer.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
